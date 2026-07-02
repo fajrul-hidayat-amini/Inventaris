@@ -1,0 +1,2 @@
+// This directory will contain validator files (one per module).
+// Validators define express-validator rule chains for request validation.

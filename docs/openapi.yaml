@@ -1,0 +1,925 @@
+openapi: 3.0.3
+info:
+  title: Inventory Management System API
+  description: |
+    RESTful API for Inventory Management System — SQA Course Final Project.
+
+    ## Authentication
+    All endpoints (except Register, Login, and Health Check) require a valid JWT Bearer token
+    in the `Authorization` header.
+
+    ## Response Format
+    All responses follow a consistent structure:
+    - **Success**: `{ "success": true, "message": "...", "data": {...}, "pagination": {...} }`
+    - **Error**: `{ "success": false, "message": "...", "errors": {...} }`
+
+    ## Soft Delete
+    Products use soft delete. Deleted products are hidden from all listing and retrieval
+    endpoints but remain in the database. Their SKU remains reserved.
+  version: 1.0.0
+  contact:
+    name: SQA Course Project
+
+servers:
+  - url: http://localhost:3000/api/v1
+    description: Local development server
+
+tags:
+  - name: Health
+    description: API health check
+  - name: Auth
+    description: Authentication (register, login, logout, profile)
+  - name: Categories
+    description: Category CRUD operations
+  - name: Products
+    description: Product CRUD with search, filter, sort, pagination, and soft delete
+
+# ── Security Scheme ──────────────────────────────────────────────────────────
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT access token obtained from /auth/login or /auth/register
+
+  # ── Reusable Schemas ─────────────────────────────────────────────────────────
+  schemas:
+    User:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        name:
+          type: string
+          example: John Doe
+        email:
+          type: string
+          format: email
+          example: john@example.com
+
+    AuthResponse:
+      type: object
+      properties:
+        user:
+          $ref: '#/components/schemas/User'
+        token:
+          type: string
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+
+    Category:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        name:
+          type: string
+          example: Electronics
+        description:
+          type: string
+          nullable: true
+          example: Electronic devices and gadgets
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    CategoryWithCount:
+      allOf:
+        - $ref: '#/components/schemas/Category'
+        - type: object
+          properties:
+            product_count:
+              type: integer
+              example: 3
+
+    Product:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        category_id:
+          type: integer
+          example: 1
+        category_name:
+          type: string
+          example: Electronics
+        name:
+          type: string
+          example: MacBook Pro 16 inch
+        sku:
+          type: string
+          example: ELEC-MBP-001
+        description:
+          type: string
+          nullable: true
+          example: Apple MacBook Pro with M3 chip
+        price:
+          type: string
+          example: "2499.99"
+        quantity:
+          type: integer
+          example: 25
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    Pagination:
+      type: object
+      properties:
+        current_page:
+          type: integer
+          example: 1
+        per_page:
+          type: integer
+          example: 10
+        total_items:
+          type: integer
+          example: 12
+        total_pages:
+          type: integer
+          example: 2
+
+    SuccessResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        message:
+          type: string
+        data:
+          type: object
+          nullable: true
+
+    ErrorResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: false
+        message:
+          type: string
+
+    ValidationErrorResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: false
+        message:
+          type: string
+          example: Validation failed
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+          example:
+            name: ["Name is required"]
+            price: ["Price must be greater than 0"]
+
+  # ── Reusable Request Bodies ────────────────────────────────────────────────
+  requestBodies:
+    RegisterBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [name, email, password]
+            properties:
+              name:
+                type: string
+                minLength: 3
+                maxLength: 100
+                example: John Doe
+              email:
+                type: string
+                format: email
+                maxLength: 255
+                example: john@example.com
+              password:
+                type: string
+                minLength: 8
+                maxLength: 100
+                description: Must contain at least 1 uppercase, 1 lowercase, and 1 number
+                example: Password123
+
+    LoginBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [email, password]
+            properties:
+              email:
+                type: string
+                format: email
+                example: john@example.com
+              password:
+                type: string
+                example: Password123
+
+    CategoryBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [name]
+            properties:
+              name:
+                type: string
+                minLength: 2
+                maxLength: 100
+                example: Electronics
+              description:
+                type: string
+                maxLength: 500
+                nullable: true
+                example: Electronic devices and gadgets
+
+    ProductBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [category_id, name, sku, price, quantity]
+            properties:
+              category_id:
+                type: integer
+                minimum: 1
+                example: 1
+              name:
+                type: string
+                minLength: 2
+                maxLength: 100
+                example: MacBook Pro 16 inch
+              sku:
+                type: string
+                minLength: 3
+                maxLength: 50
+                pattern: '^[A-Za-z0-9-]+$'
+                example: ELEC-MBP-001
+              description:
+                type: string
+                maxLength: 500
+                nullable: true
+                example: Apple MacBook Pro with M3 chip
+              price:
+                type: number
+                format: float
+                exclusiveMinimum: true
+                minimum: 0
+                example: 2499.99
+              quantity:
+                type: integer
+                minimum: 0
+                example: 25
+
+  # ── Reusable Responses ───────────────────────────────────────────────────
+  responses:
+    Unauthorized:
+      description: Missing or invalid JWT token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            message: Access token is missing or invalid
+
+    ValidationError:
+      description: Request validation failed
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ValidationErrorResponse'
+
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    Conflict:
+      description: Resource conflict (duplicate)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    InternalError:
+      description: Internal server error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            message: Internal server error
+
+# ── Paths ──────────────────────────────────────────────────────────────────
+paths:
+  # ── Health ─────────────────────────────────────────────────────────────
+  /health:
+    get:
+      tags: [Health]
+      summary: Health check
+      description: Verify the API is running. No authentication required.
+      responses:
+        '200':
+          description: API is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                    example: API is running
+                  data:
+                    type: object
+                    properties:
+                      status:
+                        type: string
+                        example: healthy
+                      timestamp:
+                        type: string
+                        format: date-time
+                      environment:
+                        type: string
+                        example: development
+
+  # ── Auth ───────────────────────────────────────────────────────────────
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Register a new user
+      description: Creates a new user account and returns a JWT token for immediate authentication.
+      requestBody:
+        $ref: '#/components/requestBodies/RegisterBody'
+      responses:
+        '201':
+          description: User registered successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                    example: User registered successfully
+                  data:
+                    $ref: '#/components/schemas/AuthResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '409':
+          description: Email already registered
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: Email already registered
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Login
+      description: Authenticate with email and password. Returns a JWT token valid for 24 hours.
+      requestBody:
+        $ref: '#/components/requestBodies/LoginBody'
+      responses:
+        '200':
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                    example: Login successful
+                  data:
+                    $ref: '#/components/schemas/AuthResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          description: Invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: Invalid email or password
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Logout
+      description: Stateless logout — verifies the token is valid. Client must discard the token.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Logout successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                    example: Logout successful
+                  data:
+                    type: object
+                    nullable: true
+                    example: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Get current user
+      description: Returns the profile of the authenticated user based on the JWT token.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: User profile retrieved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                    example: Login successful
+                  data:
+                    type: object
+                    properties:
+                      user:
+                        $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # ── Categories ─────────────────────────────────────────────────────────
+  /categories:
+    get:
+      tags: [Categories]
+      summary: Get all categories
+      description: Returns all categories sorted by name ASC. Each includes a product_count of active products.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Categories retrieved successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                    example: Categories retrieved successfully
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CategoryWithCount'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+    post:
+      tags: [Categories]
+      summary: Create category
+      description: Creates a new product category. Name must be unique (case-insensitive).
+      security:
+        - BearerAuth: []
+      requestBody:
+        $ref: '#/components/requestBodies/CategoryBody'
+      responses:
+        '201':
+          description: Category created successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                    example: Category created successfully
+                  data:
+                    $ref: '#/components/schemas/Category'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: Category name already exists
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: Category name already exists
+
+  /categories/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+        description: Category ID
+
+    get:
+      tags: [Categories]
+      summary: Get category by ID
+      description: Returns a single category with product_count.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Category retrieved successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                    example: Category retrieved successfully
+                  data:
+                    $ref: '#/components/schemas/CategoryWithCount'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    put:
+      tags: [Categories]
+      summary: Update category
+      description: Updates an existing category. Name uniqueness is enforced (excluding self).
+      security:
+        - BearerAuth: []
+      requestBody:
+        $ref: '#/components/requestBodies/CategoryBody'
+      responses:
+        '200':
+          description: Category updated successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                    example: Category updated successfully
+                  data:
+                    $ref: '#/components/schemas/Category'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+    delete:
+      tags: [Categories]
+      summary: Delete category
+      description: |
+        Hard-deletes a category. Blocked if any products (including soft-deleted) are assigned.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Category deleted successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                    example: Category deleted successfully
+                  data:
+                    type: object
+                    nullable: true
+                    example: null
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Category has assigned products
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: "Cannot delete category. 3 product(s) are still assigned to this category"
+
+  # ── Products ───────────────────────────────────────────────────────────
+  /products:
+    get:
+      tags: [Products]
+      summary: List/Search/Filter products
+      description: |
+        Returns paginated products with optional search, category filter, and sorting.
+        Only active products (deleted_at IS NULL) are returned.
+        Search matches against both product name and SKU (case-insensitive partial match).
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: search
+          in: query
+          schema:
+            type: string
+            maxLength: 200
+          description: Search by product name or SKU (partial, case-insensitive)
+        - name: category_id
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+          description: Filter by category ID
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [name, price, quantity, created_at]
+            default: created_at
+          description: Sort field
+        - name: order
+          in: query
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: desc
+          description: Sort direction
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+          description: Page number
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 10
+          description: Items per page
+      responses:
+        '200':
+          description: Products retrieved successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                    example: Products retrieved successfully
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Product'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+    post:
+      tags: [Products]
+      summary: Create product
+      description: |
+        Creates a new product. Category must exist.
+        SKU must be globally unique (including soft-deleted products).
+        Name must be unique within the same category (active products only).
+      security:
+        - BearerAuth: []
+      requestBody:
+        $ref: '#/components/requestBodies/ProductBody'
+      responses:
+        '201':
+          description: Product created successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                    example: Product created successfully
+                  data:
+                    $ref: '#/components/schemas/Product'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Category not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: Category not found
+        '409':
+          description: SKU or name conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                sku_conflict:
+                  summary: Duplicate SKU
+                  value:
+                    success: false
+                    message: SKU already exists
+                name_conflict:
+                  summary: Duplicate name in category
+                  value:
+                    success: false
+                    message: Product name already exists in this category
+
+  /products/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+        description: Product ID
+
+    get:
+      tags: [Products]
+      summary: Get product by ID
+      description: Returns a single product. Soft-deleted products return 404.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Product retrieved successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                    example: Product retrieved successfully
+                  data:
+                    $ref: '#/components/schemas/Product'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    put:
+      tags: [Products]
+      summary: Update product
+      description: |
+        Updates an existing active product. Cannot update soft-deleted products.
+        Uniqueness checks for SKU and name exclude the current product.
+      security:
+        - BearerAuth: []
+      requestBody:
+        $ref: '#/components/requestBodies/ProductBody'
+      responses:
+        '200':
+          description: Product updated successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                    example: Product updated successfully
+                  data:
+                    $ref: '#/components/schemas/Product'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+    delete:
+      tags: [Products]
+      summary: Soft-delete product
+      description: |
+        Sets deleted_at to current timestamp. The row remains in the database.
+        The product is hidden from all listing and retrieval endpoints.
+        The SKU remains reserved and cannot be reused.
+        Attempting to delete an already-deleted product returns 404.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Product soft-deleted successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                    example: Product deleted successfully
+                  data:
+                    type: object
+                    nullable: true
+                    example: null
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'

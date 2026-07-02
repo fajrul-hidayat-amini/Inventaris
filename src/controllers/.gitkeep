@@ -1,0 +1,2 @@
+// This directory will contain controller files (one per module).
+// Controllers handle HTTP request/response and delegate to services.

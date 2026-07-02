@@ -1,0 +1,2 @@
+// This directory will contain repository files (one per module).
+// Repositories execute raw SQL queries against PostgreSQL via the pg pool.
